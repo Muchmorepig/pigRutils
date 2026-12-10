@@ -85,3 +85,35 @@ test_that("custom background reaches enrichGO for Arabidopsis TAIR keys", {
     expect_s4_class(legacy, "enrichResult")
     expect_null(attr(legacy, "go_diagnostics")$universe)
 })
+
+test_that("Marchantia transcript input produces the same ORA as direct GID input", {
+    skip_if_not_installed("org.Mp.tak.db", minimum_version = "7.1.2")
+    db <- org.Mp.tak.db::org.Mp.tak.db
+    term <- "GO:0006355"
+    term_genes <- AnnotationDbi::mapIds(
+        db, keys = term, keytype = "GOALL", column = "GID", multiVals = "list"
+    )[[term]]
+    term_genes <- unique(stats::na.omit(term_genes))
+    expect_gte(length(term_genes), 40L)
+    foreground <- head(term_genes, 15)
+    transcript <- AnnotationDbi::mapIds(
+        db, keys = foreground, keytype = "GID", column = "TXNAME", multiVals = "first"
+    )
+    expect_false(anyNA(transcript))
+    all_ids <- AnnotationDbi::keys(db, keytype = "GID")
+    background <- c(head(term_genes, 40), head(setdiff(all_ids, term_genes), 300))
+    direct <- clusterProfiler::enrichGO(
+        foreground, db, keyType = "GID", ont = "BP", universe = background,
+        pvalueCutoff = 1, qvalueCutoff = 1
+    )
+    expected <- clusterProfiler::simplify(direct, cutoff = 0.7, by = "p.adjust", select_fun = min)
+    if (is.null(expected) || nrow(expected@result) == 0L) expected <- direct
+
+    out <- pGO(unname(transcript), db, keyType = "TXNAME", universe_keyType = "GID",
+               universe = background, pvalueCutoff = 1, qvalueCutoff = 1,
+               return_diagnostics = TRUE)
+    expect_s4_class(out$result, "enrichResult")
+    expect_true(nrow(out$result@result) > 0L)
+    expect_setequal(out$result@universe, direct@universe)
+    expect_equal(out$result@result, expected@result)
+})

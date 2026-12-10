@@ -97,8 +97,12 @@ Rscript -e 'source("R/go_analysis_clusterProfiler.R"); testthat::test_file("test
 地钱和拟南芥的集成测试分别需要 `org.Mp.tak.db` 7.1.2 和 `org.At.tair.db`。
 缺相应 OrgDb 时该组会跳过。
 
-此次交付核对了 GitHub 源码和注释库说明，检查了补丁的空白和应用结果。
-当前环境没有 R，因此未执行上述回归测试，未生成实验数据的富集结果。
+已在 R 4.5.3、clusterProfiler 4.18.4、AnnotationDbi 1.72.0 和
+testthat 3.3.2 下使用真实的 org.Mp.tak.db 7.1.2 与 org.At.tair.db 3.22.0
+运行回归测试。4 组测试的 29 项断言全部通过，无失败、警告或跳过。
+地钱测试将 TXNAME 目标集配合 GID 背景得到的富集结果，与直接用 GID
+调用 `clusterProfiler::enrichGO()` 并应用同样的简化处理所得结果比较，
+检查返回的富集表和有效背景。测试基因集取自数据库注释。
 
 - [pigRutils 原始源码](https://github.com/Muchmorepig/pigRutils/blob/main/R/go_analysis_clusterProfiler.R)
 - [org.Mp.tak.db 7.1.2 安装及键类型](https://github.com/Muchmorepig/Mpoly_Tak_orgDB/blob/main/README.md)
