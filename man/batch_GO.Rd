@@ -4,18 +4,20 @@
 \alias{batch_GO}
 \title{Run Batch GO Analysis}
 \usage{
-batch_GO(gene_lists, orgdb, ...)
+batch_GO(gene_lists, orgdb, ..., universe = NULL)
 }
 \arguments{
-\item{gene_lists}{Named list of gene vectors}
+\item{gene_lists}{List of gene vectors with unique, non-empty names.}
 
-\item{orgdb}{OrgDb object}
+\item{orgdb}{OrgDb object.}
 
-\item{...}{Additional parameters passed to pGO}
+\item{...}{Additional parameters passed to pGO, including universe_keyType and return_diagnostics.}
+
+\item{universe}{NULL, a shared background vector, or a list of backgrounds named exactly as gene_lists. An explicit NULL entry uses the OrgDb default.}
 }
 \value{
-List of GO enrichment results
+A named list of pGO outputs.
 }
 \description{
-Run Batch GO Analysis
+Run Batch GO Analysis.
 }

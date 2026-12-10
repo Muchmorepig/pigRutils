@@ -8,39 +8,42 @@ pGO(
   gene_ids,
   orgdb,
   ont = "BP",
-  keyType = "SYMBOL",
+  keyType = NULL,
   pvalueCutoff = 0.05,
   qvalueCutoff = 0.2,
-  simplify_cutoff = 0.7
+  simplify_cutoff = 0.7,
+  universe = NULL,
+  universe_keyType = NULL,
+  return_diagnostics = FALSE
 )
 }
 \arguments{
-\item{gene_ids}{A character vector of gene identifiers}
+\item{gene_ids}{Vector of target identifiers.}
 
-\item{orgdb}{An OrgDb object for the specific organism (e.g., org.At.tair.db for Athaliana)}
+\item{orgdb}{OrgDb object for the organism.}
 
-\item{ont}{A character string specifying the ontology type ("BP", "CC", or "MF")}
+\item{ont}{GO ontology, one of "BP", "CC", or "MF".}
 
-\item{keyType}{The key type of input gene IDs}
+\item{keyType}{Target ID type. NULL selects GID when available and SYMBOL otherwise. TXNAME input is mapped to GID when both keys are available.}
 
-\item{pvalueCutoff}{Adjusted p-value cutoff (default: 0.05)}
+\item{pvalueCutoff}{P-value cutoff passed to enrichGO.}
 
-\item{qvalueCutoff}{Q-value cutoff (default: 0.2)}
+\item{qvalueCutoff}{Q-value cutoff passed to enrichGO.}
 
-\item{simplify_cutoff}{Similarity cutoff for simplifying GO terms (default: 0.7)}
+\item{simplify_cutoff}{Similarity cutoff for simplifying GO terms.}
+
+\item{universe}{Vector of eligible identifiers. NULL uses the enrichGO default.}
+
+\item{universe_keyType}{Background ID type. Defaults to the resolved keyType.}
+
+\item{return_diagnostics}{Return the enrichment result and coverage statistics as a list.}
 }
 \value{
-A simplified enrichGO result object or NULL if no enrichment is found
+An enrichResult or NULL by default. With return_diagnostics = TRUE, a list with result and diagnostics, including when enrichment returns NULL.
 }
 \description{
-This function conducts GO enrichment analysis on a set of gene identifiers
-using clusterProfiler and simplifies the results.
+Runs GO over-representation analysis and simplifies the results.
 }
-\examples{
-\dontrun{
-library(org.At.tair.db)
-orgdb <- org.At.tair.db
-genes <- c("AT1G75240", "AT2G17950", ...)
-result <- pGO(genes, orgdb, keyType = "TAIR")
-}
+\details{
+A supplied universe must contain every mapped target after ID conversion. Coverage uses GOALL annotations for the selected ontology. Ambiguous ID conversions raise an error.
 }

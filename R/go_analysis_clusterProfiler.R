@@ -12,101 +12,175 @@ NULL
 
 #' Perform Gene Ontology (GO) Enrichment Analysis
 #'
-#' @description This function conducts GO enrichment analysis on a set of gene identifiers
-#' using clusterProfiler and simplifies the results.
-#'
-#' @param gene_ids A character vector of gene identifiers
-#' @param orgdb An OrgDb object for the specific organism (e.g., org.At.tair.db for Athaliana)
-#' @param ont A character string specifying the ontology type ("BP", "CC", or "MF")
-#' @param keyType The key type of input gene IDs
-#' @param pvalueCutoff Adjusted p-value cutoff (default: 0.05)
-#' @param qvalueCutoff Q-value cutoff (default: 0.2)
-#' @param simplify_cutoff Similarity cutoff for simplifying GO terms (default: 0.7)
-#'
-#' @return A simplified enrichGO result object or NULL if no enrichment is found
-#' @examples
-#' \dontrun{
-#' library(org.At.tair.db)
-#' orgdb <- org.At.tair.db
-#' genes <- c("AT1G75240", "AT2G17950", ...)
-#' result <- pGO(genes, orgdb, keyType = "TAIR")
-#' }
+#' @description Runs GO over-representation analysis and simplifies the results.
+#' @param gene_ids Vector of target identifiers.
+#' @param orgdb OrgDb object for the organism.
+#' @param ont GO ontology, one of "BP", "CC", or "MF".
+#' @param keyType Target ID type. NULL selects GID when available and SYMBOL otherwise.
+#'   TXNAME input is mapped to GID when both keys are available.
+#' @param pvalueCutoff P-value cutoff passed to enrichGO.
+#' @param qvalueCutoff Q-value cutoff passed to enrichGO.
+#' @param simplify_cutoff Similarity cutoff for simplifying GO terms.
+#' @param universe Vector of eligible identifiers. NULL uses the enrichGO default.
+#' @param universe_keyType Background ID type. Defaults to the resolved keyType.
+#' @param return_diagnostics Return the enrichment result and coverage statistics as a list.
+#' @details A supplied universe must contain every mapped target after ID conversion.
+#'   Coverage uses GOALL annotations for the selected ontology. Ambiguous ID
+#'   conversions raise an error.
+#' @return An enrichResult or NULL by default. With return_diagnostics = TRUE,
+#'   a list with result and diagnostics, including when enrichment returns NULL.
 #' @export
 pGO <- function(
     gene_ids,
     orgdb,
     ont = "BP",
-    keyType = "SYMBOL",
+    keyType = NULL,
     pvalueCutoff = 0.05,
     qvalueCutoff = 0.2,
-    simplify_cutoff = 0.7
+    simplify_cutoff = 0.7,
+    universe = NULL,
+    universe_keyType = NULL,
+    return_diagnostics = FALSE
 ) {
-    # Input validation
-    if (length(gene_ids) == 0) {
-        warning("No gene IDs provided.")
-        return(NULL)
+    if (!methods::is(orgdb, "OrgDb")) {
+        stop("orgdb must be an OrgDb object", call. = FALSE)
     }
-
-    if (!is(orgdb, "OrgDb")) {
-        stop("orgdb must be an OrgDb object")
+    ont <- match.arg(ont, c("BP", "CC", "MF"))
+    key_types <- AnnotationDbi::keytypes(orgdb)
+    if (is.null(keyType)) {
+        keyType <- if ("GID" %in% key_types) "GID" else "SYMBOL"
     }
-
-    if (!keyType %in% keytypes(orgdb)) {
-        stop(sprintf("Invalid keyType. Must be one of: %s",
-                    paste(keytypes(orgdb), collapse = ", ")))
+    if (is.null(universe_keyType)) {
+        universe_keyType <- keyType
     }
-
-    valid_onts <- c("BP", "CC", "MF")
-    if (!ont %in% valid_onts) {
-        stop(sprintf("Invalid ontology type. Must be one of: %s",
-                    paste(valid_onts, collapse = ", ")))
-    }
-
-    # Remove duplicates
-    gene_ids <- unique(gene_ids)
-
-    # Perform GO enrichment analysis with error handling
-    result <- tryCatch({
-        # Perform GO enrichment
-        message("Running ...")
-        enrich_res <- clusterProfiler::enrichGO(
-            gene = gene_ids,
-            OrgDb = orgdb,
-            keyType = keyType,
-            ont = ont,
-            pvalueCutoff = pvalueCutoff,
-            qvalueCutoff = qvalueCutoff
-        )
-
-        # Check if enrichment results are empty
-        if (is.null(enrich_res) || nrow(enrich_res@result) == 0) {
-            message("No significant GO terms found.")
-            return(NULL)
+    for (type in list(keyType, universe_keyType)) {
+        if (!is.character(type) || length(type) != 1L || !type %in% key_types) {
+            stop("ID types must be one of: ", paste(key_types, collapse = ", "),
+                 call. = FALSE)
         }
+    }
+    analysis_key <- keyType
+    if (all(c("TXNAME", "GID") %in% key_types) &&
+        (keyType == "TXNAME" || (!is.null(universe) && universe_keyType == "TXNAME"))) {
+        analysis_key <- "GID"
+    }
 
-        # Simplify GO terms
-        message("Simplifying GO terms...")
-        simplified_res <- clusterProfiler::simplify(
-            enrich_res,
-            cutoff = simplify_cutoff,
-            by = "p.adjust",
-            select_fun = min
-        )
+    target <- go_map_ids(gene_ids, orgdb, keyType, analysis_key)
+    background <- if (!is.null(universe)) {
+        go_map_ids(universe, orgdb, universe_keyType, analysis_key)
+    }
 
-        # Check if simplification resulted in any terms
-        if (is.null(simplified_res) || nrow(simplified_res@result) == 0) {
-            message("No GO terms remained after simplification.")
-            return(enrich_res)
+    if (!is.null(background)) {
+        if (!length(background$genes)) {
+            stop("universe contains no IDs that map to the analysis key", call. = FALSE)
         }
+        outside <- setdiff(target$genes, background$genes)
+        if (length(outside)) {
+            stop(length(outside), " mapped target genes are outside universe: ",
+                 paste(utils::head(outside), collapse = ", "), call. = FALSE)
+        }
+    }
 
-        simplified_res
+    mapped_genes <- union(target$genes, background$genes)
+    annotated <- character()
+    if (length(mapped_genes)) {
+        go <- suppressMessages(AnnotationDbi::select(
+            orgdb, keys = mapped_genes, keytype = analysis_key,
+            columns = c("GOALL", "ONTOLOGYALL")
+        ))
+        annotated <- unique(go[[analysis_key]][
+            which(!is.na(go$GOALL) & go$ONTOLOGYALL == ont)
+        ])
+    }
+    diagnostics <- list(
+        ontology = ont,
+        analysis_keyType = analysis_key,
+        target = go_coverage(target, annotated),
+        universe = if (!is.null(background)) go_coverage(background, annotated)
+    )
 
-    }, error = function(e) {
-        warning(sprintf("Error in GO analysis: %s", e$message))
-        return(NULL)
-    })
+    analysis_universe <- if (!is.null(background)) intersect(background$genes, annotated)
+    if (!is.null(background) && !length(analysis_universe)) {
+        stop("universe contains no mapped genes annotated for ", ont, call. = FALSE)
+    }
+    result <- NULL
+    if (!length(target$genes)) {
+        warning("No target IDs map to the analysis key.", call. = FALSE)
+    } else if (length(intersect(target$genes, annotated))) {
+        result <- tryCatch({
+            enriched <- clusterProfiler::enrichGO(
+                gene = target$genes,
+                universe = analysis_universe,
+                OrgDb = orgdb,
+                keyType = analysis_key,
+                ont = ont,
+                pvalueCutoff = pvalueCutoff,
+                qvalueCutoff = qvalueCutoff
+            )
+            if (is.null(enriched) || nrow(enriched@result) == 0L) {
+                NULL
+            } else {
+                simplified <- clusterProfiler::simplify(
+                    enriched, cutoff = simplify_cutoff, by = "p.adjust", select_fun = min
+                )
+                if (is.null(simplified) || nrow(simplified@result) == 0L) enriched else simplified
+            }
+        }, error = function(e) {
+            warning("Error in GO analysis: ", conditionMessage(e), call. = FALSE)
+            NULL
+        })
+    }
+    if (return_diagnostics) {
+        return(list(result = result, diagnostics = diagnostics))
+    }
+    if (!is.null(result)) {
+        attr(result, "go_diagnostics") <- diagnostics
+    }
+    result
+}
 
-    return(result)
+go_map_ids <- function(ids, orgdb, from, to) {
+    if (!is.null(ids) && (!(is.character(ids) || is.numeric(ids) || is.factor(ids)) ||
+        !is.null(dim(ids)))) {
+        stop("IDs must be a character, numeric, or factor vector", call. = FALSE)
+    }
+    clean <- trimws(as.character(ids))
+    clean <- unique(clean[!is.na(clean) & nzchar(clean)])
+    matched <- if (length(clean)) intersect(clean, AnnotationDbi::keys(orgdb, keytype = from))
+    genes <- as.character(matched)
+
+    if (length(matched) && from != to) {
+        mapping <- suppressMessages(AnnotationDbi::select(
+            orgdb, keys = matched, keytype = from, columns = to
+        ))
+        mapping <- unique(mapping[!is.na(mapping[[to]]) & nzchar(mapping[[to]]),
+                                  c(from, to), drop = FALSE])
+        if (anyDuplicated(mapping[[from]])) {
+            ambiguous <- unique(mapping[[from]][duplicated(mapping[[from]])])
+            stop("Ambiguous ", from, " to ", to, " mapping: ",
+                 paste(utils::head(ambiguous), collapse = ", "), call. = FALSE)
+        }
+        matched <- mapping[[from]]
+        genes <- unique(mapping[[to]])
+    }
+    list(input = clean, matched = matched, genes = genes, keyType = from)
+}
+
+go_coverage <- function(mapped, annotated) {
+    inputs <- length(mapped$input)
+    matched <- length(mapped$matched)
+    genes <- length(mapped$genes)
+    with_go <- length(intersect(mapped$genes, annotated))
+    list(
+        input_keyType = mapped$keyType,
+        unique_input_ids = inputs,
+        matched_input_ids = matched,
+        id_match_rate = if (inputs) matched / inputs else NA_real_,
+        unmapped_ids = setdiff(mapped$input, mapped$matched),
+        unique_mapped_genes = genes,
+        genes_with_go = with_go,
+        go_coverage_rate = if (genes) with_go / genes else NA_real_
+    )
 }
 
 #' Create a Bar Plot for GO Enrichment Results
@@ -294,23 +368,33 @@ export_GO <- function(go_result, file, sheets = NULL) {
 
 #' Run Batch GO Analysis
 #'
-#' @param gene_lists Named list of gene vectors
-#' @param orgdb OrgDb object
-#' @param ... Additional parameters passed to pGO
-#'
-#' @return List of GO enrichment results
+#' @param gene_lists List of gene vectors with unique, non-empty names.
+#' @param orgdb OrgDb object.
+#' @param ... Additional parameters passed to pGO, including universe_keyType
+#'   and return_diagnostics.
+#' @param universe NULL, a shared background vector, or a list of backgrounds
+#'   named exactly as gene_lists. An explicit NULL entry uses the OrgDb default.
+#' @return A named list of pGO outputs.
 #' @export
-batch_GO <- function(gene_lists, orgdb, ...) {
-    if (!is.list(gene_lists) || is.null(names(gene_lists))) {
-        stop("gene_lists must be a named list of gene vectors")
+batch_GO <- function(gene_lists, orgdb, ..., universe = NULL) {
+    groups <- names(gene_lists)
+    if (!is.list(gene_lists) || is.null(groups) || anyNA(groups) ||
+        any(!nzchar(groups)) || anyDuplicated(groups)) {
+        stop("gene_lists must be a list with unique, non-empty names", call. = FALSE)
     }
-
-    results <- lapply(names(gene_lists), function(name) {
-        message(sprintf("Processing: %s", name))
-        result <- pGO(gene_lists[[name]], orgdb, ...)
-        return(result)
-    })
-
-    names(results) <- names(gene_lists)
-    return(results)
+    backgrounds <- if (is.list(universe)) {
+        if (anyDuplicated(names(universe)) || !setequal(names(universe), groups)) {
+            stop("universe list names must match gene_lists exactly", call. = FALSE)
+        }
+        universe[groups]
+    } else {
+        rep(list(universe), length(groups))
+    }
+    results <- Map(function(genes, background, group) {
+        tryCatch(
+            pGO(genes, orgdb, ..., universe = background),
+            error = function(e) stop(group, ": ", conditionMessage(e), call. = FALSE)
+        )
+    }, gene_lists, backgrounds, groups)
+    results
 }
